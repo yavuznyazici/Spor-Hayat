@@ -32,16 +32,19 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-35
+            build-tools;35.0.0
+            platform-tools
+
       - name: Create Android project
         run: flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
 
       - name: Get dependencies
         run: flutter pub get
-
-      - name: Install Android SDK 35
-        run: |
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
 
       - name: Configure Android build
         shell: python
@@ -52,7 +55,7 @@ jobs:
           gradle = Path("android/app/build.gradle.kts")
           content = gradle.read_text()
 
-          # compileSdk değerini 35 yap
+          # Android API 35
           content, count = re.subn(
               r'(?m)^(\s*compileSdk\s*=\s*).+$',
               r'\g<1>35',
@@ -63,7 +66,7 @@ jobs:
           if count == 0:
               raise Exception("compileSdk satırı bulunamadı!")
 
-          # Desugaring özelliğini etkinleştir
+          # Desugaring etkinleştir
           if "isCoreLibraryDesugaringEnabled" not in content:
               content = content.replace(
                   "compileOptions {",
@@ -71,7 +74,7 @@ jobs:
                   1
               )
 
-          # Desugaring kütüphanesini ekle
+          # Desugaring bağımlılığı
           dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
 
           if dependency not in content:
@@ -86,7 +89,7 @@ jobs:
 
           gradle.write_text(content)
 
-          # Uygulama adını Spor Hayat yap
+          # Uygulama adı
           manifest = Path("android/app/src/main/AndroidManifest.xml")
 
           if manifest.exists():
@@ -98,7 +101,7 @@ jobs:
               )
               manifest.write_text(text)
 
-          print("Android Gradle configuration completed.")
+          print("Android configuration completed.")
 
       - name: Verify Android configuration
         run: |
