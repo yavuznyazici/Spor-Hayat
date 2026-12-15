@@ -57,57 +57,63 @@ jobs:
         run: |
           flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
 
-      - name: Get dependencies
+      - name: Get Flutter dependencies
         run: flutter pub get
 
-      - name: Configure Android build
+      - name: Configure Android SDK and Desugaring
         shell: python
         run: |
           from pathlib import Path
           import re
 
+          # 1. Ana uygulamanın Gradle dosyası
           app_gradle = Path("android/app/build.gradle.kts")
+
+          if not app_gradle.exists():
+              raise Exception("android/app/build.gradle.kts bulunamadı.")
+
           content = app_gradle.read_text()
 
-          # compileSdk değerini 36 yap
+          # compileSdk = 36
           content, count = re.subn(
-              r'(?m)^(\s*compileSdk\s*=\s*).+$',
+              r'(?m)^([ \t]*compileSdk[ \t]*=[ \t]*)[^\r\n]+',
               r'\g<1>36',
               content,
               count=1
           )
 
-          if count == 0:
-              raise Exception("HATA: compileSdk satırı bulunamadı.")
+          if count != 1:
+              raise Exception("Ana uygulamanın compileSdk ayarı bulunamadı.")
 
-          # Desugaring ayarını etkinleştir
+          # 2. Core library desugaring etkinleştir
           if "isCoreLibraryDesugaringEnabled" not in content:
-              match = re.search(r'compileOptions\s*\{', content)
+              match = re.search(r'compileOptions[ \t]*\{', content)
 
               if not match:
-                  raise Exception("HATA: compileOptions bloğu bulunamadı.")
+                  raise Exception("compileOptions bloğu bulunamadı.")
 
-              insert_at = match.end()
+              position = match.end()
+
               content = (
-                  content[:insert_at]
+                  content[:position]
                   + "\n        isCoreLibraryDesugaringEnabled = true"
-                  + content[insert_at:]
+                  + content[position:]
               )
 
-          # Desugaring bağımlılığını kesin olarak ekle
+          # 3. Desugaring bağımlılığını ekle
           dependency = (
               'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
           )
 
           if dependency not in content:
-              match = re.search(r'(?m)^\s*dependencies\s*\{', content)
+              match = re.search(r'(?m)^[ \t]*dependencies[ \t]*\{', content)
 
               if match:
-                  insert_at = match.end()
+                  position = match.end()
                   content = (
-                      content[:insert_at]
+                      content[:position]
                       + "\n    " + dependency
-                      + content[insert_at:]
+                      + content[position:]
                   )
               else:
                   content += (
@@ -116,78 +122,150 @@ jobs:
                       + "}\n"
                   )
 
-          # Ayarların gerçekten dosyaya yazıldığını doğrula
           if dependency not in content:
-              raise Exception("HATA: Desugaring bağımlılığı eklenemedi.")
+              raise Exception("Desugaring bağımlılığı eklenemedi.")
 
           if "isCoreLibraryDesugaringEnabled = true" not in content:
-              raise Exception("HATA: Desugaring etkinleştirilemedi.")
-
-          if not re.search(r'(?m)^\s*compileSdk\s*=\s*36\s*$', content):
-              raise Exception("HATA: compileSdk 36 olarak ayarlanamadı.")
+              raise Exception("Desugaring etkinleştirilemedi.")
 
           app_gradle.write_text(content)
 
-          # Tüm Android alt modüllerinde compileSdk 36 kullan
-          root_gradle = Path("android/build.gradle.kts")
-          root_content = root_gradle.read_text() if root_gradle.exists() else ""
+          # 4. Flutter eklentilerinin Gradle dosyalarını düzelt
+          pub_cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
 
-          if "subprojects {" not in root_content:
-              root_content += """
+          if not pub_cache.exists():
+              raise Exception("Flutter pub cache bulunamadı.")
 
-          subprojects {
-              afterEvaluate {
-                  extensions.findByName("android")?.let { androidExtension ->
-                      val setter = androidExtension.javaClass
-                          .methods
-                          .firstOrNull {
-                              it.name == "setCompileSdk" &&
-                              it.parameterCount == 1
-                          }
+          plugin_files = []
 
-                      if (setter != null) {
-                          setter.invoke(androidExtension, 36)
-                      }
-                  }
-              }
-          }
-          """
+          for pattern in ("build.gradle", "build.gradle.kts"):
+              plugin_files.extend(
+                  pub_cache.rglob("*/android/" + pattern)
+              )
 
-          root_gradle.write_text(root_content)
+          patched_files = []
 
-          # Uygulama adını ayarla
+          for gradle_file in plugin_files:
+              original = gradle_file.read_text()
+              updated = original
+
+              # Groovy ve Kotlin DSL compileSdk tanımları
+              updated = re.sub(
+                  r'(?m)^([ \t]*compileSdk(?:Version)?[ \t]*(?:=[ \t]*|[ \t]+))[^\r\n]+',
+                  r'\g<1>36',
+                  updated
+              )
+
+              # Parantezli compileSdkVersion(33) biçimi
+              updated = re.sub(
+                  r'(?m)^([ \t]*compileSdkVersion[ \t]*\()[ \t]*[^)\r\n]+(\)[ \t]*)$',
+                  r'\g<1>36\g<2>',
+                  updated
+              )
+
+              if updated != original:
+                  gradle_file.write_text(updated)
+                  patched_files.append(str(gradle_file))
+
+          # Özellikle sorun çıkaran eklentiyi doğrula
+          ringtone_files = list(
+              pub_cache.rglob("flutter_ringtone_player*/android/build.gradle")
+          ) + list(
+              pub_cache.rglob("flutter_ringtone_player*/android/build.gradle.kts")
+          )
+
+          if not ringtone_files:
+              raise Exception(
+                  "flutter_ringtone_player Gradle dosyası bulunamadı."
+              )
+
+          for file in ringtone_files:
+              text = file.read_text()
+
+              sdk_lines = [
+                  line.strip()
+                  for line in text.splitlines()
+                  if re.search(r'\bcompileSdk(?:Version)?\b', line)
+              ]
+
+              if not sdk_lines:
+                  raise Exception(
+                      "flutter_ringtone_player compileSdk tanımı bulunamadı: "
+                      + str(file)
+                  )
+
+              if not any(
+                  re.search(r'\b36\b', line)
+                  for line in sdk_lines
+              ):
+                  raise Exception(
+                      "flutter_ringtone_player SDK 36 olarak ayarlanamadı: "
+                      + str(file)
+                      + " | "
+                      + str(sdk_lines)
+                  )
+
+          print("Main application compileSdk: 36")
+          print("Desugaring dependency verified.")
+          print("Patched plugin Gradle files:", len(patched_files))
+
+          for file in patched_files:
+              print("UPDATED:", file)
+
+          # 5. Uygulama adını ayarla
           manifest = Path("android/app/src/main/AndroidManifest.xml")
 
           if manifest.exists():
               manifest_content = manifest.read_text()
+
               manifest_content = re.sub(
                   r'android:label="[^"]*"',
                   'android:label="Spor Hayat"',
                   manifest_content
               )
+
               manifest.write_text(manifest_content)
 
-          print("Android configuration completed successfully.")
+          print("Android configuration completed.")
 
       - name: Verify Android configuration
         run: |
-          echo "Checking compileSdk..."
+          echo "Application SDK:"
           grep -n "compileSdk" android/app/build.gradle.kts
 
-          echo "Checking desugaring..."
+          echo "Desugaring enabled:"
           grep -n "isCoreLibraryDesugaringEnabled" android/app/build.gradle.kts
+
+          echo "Desugaring dependency:"
           grep -n "desugar_jdk_libs" android/app/build.gradle.kts
 
-          echo "Configuration checks completed."
+          echo "Ringtone plugin SDK:"
+          grep -n "compileSdk" "$HOME"/.pub-cache/hosted/pub.dev/flutter_ringtone_player*/android/build.gradle || true
 
       - name: Analyze Flutter project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Run Flutter tests
-        run: flutter test
+        run: |
+          if [ -d test ]; then
+            flutter test
+          else
+            echo "Test directory not found; skipping tests."
+          fi
 
       - name: Build release APK
         run: flutter build apk --release
+
+      - name: Verify APK
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "APK file was not generated."
+            exit 1
+          fi
+
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
