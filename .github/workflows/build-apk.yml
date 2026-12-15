@@ -1,39 +1,78 @@
 
-      - name: Configure Android build
+name: Build Spor Hayat APK
+
+'on':
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create Android project
+        run: flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Configure desugaring
         shell: python
         run: |
           from pathlib import Path
 
-          gradle = Path("android/app/build.gradle.kts")
-          content = gradle.read_text()
+          p = Path("android/app/build.gradle.kts")
+          s = p.read_text()
 
-          # Desugaring ayarını etkinleştir
-          if "isCoreLibraryDesugaringEnabled" not in content:
-              content = content.replace(
-                  "compileOptions {",
-                  "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+          s = s.replace(
+              "compileOptions {",
+              "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+              1
+          ) if "isCoreLibraryDesugaringEnabled" not in s else s
+
+          dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+
+          if dep not in s:
+              s = s.replace(
+                  "dependencies {",
+                  "dependencies {\n    " + dep,
                   1
-              )
+              ) if "dependencies {" in s else s + "\ndependencies {\n    " + dep + "\n}\n"
 
-          # Gerekli kütüphaneyi ekle
-          dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          p.write_text(s)
+          print(s)
 
-          if dependency not in content:
-              if "dependencies {" in content:
-                  content = content.replace(
-                      "dependencies {",
-                      "dependencies {\n    " + dependency,
-                      1
-                  )
-              else:
-                  content += "\n\ndependencies {\n    " + dependency + "\n}\n"
-
-          gradle.write_text(content)
-
-          print("Gradle desugaring configuration:")
-          print(gradle.read_text())
-
-      - name: Verify desugaring configuration
+      - name: Verify configuration
         run: |
           grep -n "isCoreLibraryDesugaringEnabled" android/app/build.gradle.kts
           grep -n "desugar_jdk_libs" android/app/build.gradle.kts
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: spor-hayat-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
