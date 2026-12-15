@@ -13,10 +13,11 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -37,38 +38,81 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Configure desugaring
+      - name: Install Android SDK 35
+        run: |
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
+
+      - name: Configure Android build
         shell: python
         run: |
           from pathlib import Path
+          import re
 
-          p = Path("android/app/build.gradle.kts")
-          s = p.read_text()
+          gradle = Path("android/app/build.gradle.kts")
+          content = gradle.read_text()
 
-          s = s.replace(
-              "compileOptions {",
-              "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
-              1
-          ) if "isCoreLibraryDesugaringEnabled" not in s else s
+          # compileSdk değerini 35 yap
+          content, count = re.subn(
+              r'(?m)^(\s*compileSdk\s*=\s*).+$',
+              r'\g<1>35',
+              content,
+              count=1
+          )
 
-          dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          if count == 0:
+              raise Exception("compileSdk satırı bulunamadı!")
 
-          if dep not in s:
-              s = s.replace(
-                  "dependencies {",
-                  "dependencies {\n    " + dep,
+          # Desugaring özelliğini etkinleştir
+          if "isCoreLibraryDesugaringEnabled" not in content:
+              content = content.replace(
+                  "compileOptions {",
+                  "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
                   1
-              ) if "dependencies {" in s else s + "\ndependencies {\n    " + dep + "\n}\n"
+              )
 
-          p.write_text(s)
-          print(s)
+          # Desugaring kütüphanesini ekle
+          dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
 
-      - name: Verify configuration
+          if dependency not in content:
+              if "dependencies {" in content:
+                  content = content.replace(
+                      "dependencies {",
+                      "dependencies {\n    " + dependency,
+                      1
+                  )
+              else:
+                  content += "\ndependencies {\n    " + dependency + "\n}\n"
+
+          gradle.write_text(content)
+
+          # Uygulama adını Spor Hayat yap
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+
+          if manifest.exists():
+              text = manifest.read_text()
+              text = re.sub(
+                  r'android:label="[^"]*"',
+                  'android:label="Spor Hayat"',
+                  text
+              )
+              manifest.write_text(text)
+
+          print("Android Gradle configuration completed.")
+
+      - name: Verify Android configuration
         run: |
+          grep -n "compileSdk" android/app/build.gradle.kts
           grep -n "isCoreLibraryDesugaringEnabled" android/app/build.gradle.kts
           grep -n "desugar_jdk_libs" android/app/build.gradle.kts
 
-      - name: Build APK
+      - name: Analyze Flutter project
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Build release APK
         run: flutter build apk --release
 
       - name: Upload APK
@@ -76,3 +120,5 @@ jobs:
         with:
           name: spor-hayat-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
