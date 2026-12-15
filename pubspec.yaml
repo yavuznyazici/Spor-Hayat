@@ -1,0 +1,37 @@
+name: spor_hayat
+description: Kişisel, adaptif ve çevrimdışı spor takip uygulaması.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.5.3
+  flutter_local_notifications: ^19.4.2
+  timezone: ^0.10.1
+  flutter_timezone: ^5.0.1
+  intl: ^0.20.2
+  flutter_ringtone_player: ^4.0.0+4
+  vibration: ^3.1.3
+  fl_chart: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/spor_hayat_icon.png
+  adaptive_icon_background: '#168447'
+  adaptive_icon_foreground: assets/spor_hayat_icon.png
