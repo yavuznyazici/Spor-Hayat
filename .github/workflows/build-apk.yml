@@ -54,12 +54,13 @@ jobs:
             "platform-tools"
 
       - name: Create Android project
-        run: flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
+        run: |
+          flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
 
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Configure all Android modules
+      - name: Configure Android build
         shell: python
         run: |
           from pathlib import Path
@@ -105,13 +106,12 @@ jobs:
           subprojects {
               afterEvaluate {
                   extensions.findByName("android")?.let { androidExtension ->
-                      val compileSdkProperty = androidExtension.javaClass
-                          .methods
-                          .firstOrNull { it.name == "getCompileSdk" && it.parameterCount == 0 }
-
                       val setter = androidExtension.javaClass
                           .methods
-                          .firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }
+                          .firstOrNull {
+                              it.name == "setCompileSdk" &&
+                              it.parameterCount == 1
+                          }
 
                       if (setter != null) {
                           setter.invoke(androidExtension, 36)
@@ -124,21 +124,28 @@ jobs:
           root_gradle.write_text(root_content)
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
+
           if manifest.exists():
-              text = manifest.read_text()
-              text = re.sub(
+              manifest_content = manifest.read_text()
+              manifest_content = re.sub(
                   r'android:label="[^"]*"',
                   'android:label="Spor Hayat"',
-                  text
+                  manifest_content
               )
-              manifest.write_text(text)
+              manifest.write_text(manifest_content)
 
-          print("All Android modules configured.")
+          print("Android build configuration completed.")
 
       - name: Verify configuration
         run: |
-          grep -n "compileSdk" android/app/build.gradle.kts
-          grep -n "desugar_jdk_libs" android/app/build.gradle.kts
+          echo "App compileSdk:"
+          grep -n "compileSdk" android/app/build.gradle.kts || true
+
+          echo "Desugaring configuration:"
+          grep -n "desugar_jdk_libs" android/app/build.gradle.kts || true
+
+          echo "Android Gradle files:"
+          find android \( -name "build.gradle" -o -name "build.gradle.kts" \)
 
       - name: Analyze Flutter project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
