@@ -1,4 +1,43 @@
 
+name: Build Spor Hayat APK
+
+"on":
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create Android platform
+        run: flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
+
+      - name: Get dependencies
+        run: flutter pub get
+
       - name: Configure Android build
         shell: python
         run: |
@@ -8,30 +47,25 @@
           gradle = Path("android/app/build.gradle.kts")
           content = gradle.read_text()
 
-          # Java 17 ve core library desugaring ayarları
-          if "compileOptions {" in content:
-              if "isCoreLibraryDesugaringEnabled" not in content:
-                  content = content.replace(
-                      "compileOptions {",
-                      "compileOptions {\n        isCoreLibraryDesugaringEnabled = true"
-                  )
+          if "isCoreLibraryDesugaringEnabled" not in content:
+              content = content.replace(
+                  "compileOptions {",
+                  "compileOptions {\n        isCoreLibraryDesugaringEnabled = true"
+              )
 
-          # Desugaring bağımlılığını dependencies bloğuna ekle
           dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
 
           if dependency not in content:
               content = re.sub(
                   r"dependencies\s*\{",
-                  lambda match: match.group(0) + "\n    " + dependency,
+                  lambda m: m.group(0) + "\n    " + dependency,
                   content,
                   count=1
               )
 
           gradle.write_text(content)
 
-          # Uygulama adını ayarla
           manifest = Path("android/app/src/main/AndroidManifest.xml")
-
           if manifest.exists():
               content = manifest.read_text()
               content = re.sub(
@@ -40,3 +74,19 @@
                   content
               )
               manifest.write_text(content)
+
+      - name: Analyze project
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: spor-hayat-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
