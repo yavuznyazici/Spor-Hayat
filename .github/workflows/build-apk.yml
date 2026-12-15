@@ -34,11 +34,15 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-35
-            build-tools;35.0.0
-            platform-tools
+
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
+          sdkmanager "platform-tools"
 
       - name: Create Android project
         run: flutter create --platforms=android --org=com.sporhayat --project-name=spor_hayat .
@@ -55,7 +59,6 @@ jobs:
           gradle = Path("android/app/build.gradle.kts")
           content = gradle.read_text()
 
-          # Android API 35
           content, count = re.subn(
               r'(?m)^(\s*compileSdk\s*=\s*).+$',
               r'\g<1>35',
@@ -66,7 +69,6 @@ jobs:
           if count == 0:
               raise Exception("compileSdk satırı bulunamadı!")
 
-          # Desugaring etkinleştir
           if "isCoreLibraryDesugaringEnabled" not in content:
               content = content.replace(
                   "compileOptions {",
@@ -74,7 +76,6 @@ jobs:
                   1
               )
 
-          # Desugaring bağımlılığı
           dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
 
           if dependency not in content:
@@ -89,7 +90,6 @@ jobs:
 
           gradle.write_text(content)
 
-          # Uygulama adı
           manifest = Path("android/app/src/main/AndroidManifest.xml")
 
           if manifest.exists():
